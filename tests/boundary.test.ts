@@ -95,7 +95,14 @@ test("Observation carries no privileged fields", () => {
 // ---------------------------------------------------------------------------
 
 import { readdirSync } from "node:fs";
-import { buildClaudeArgs, prepareTempDir, meetsMinimum, MIN_CLAUDE_VERSION } from "../src/brains/cli.js";
+import {
+  buildClaudeArgs,
+  prepareTempDir,
+  meetsMinimum,
+  MIN_CLAUDE_VERSION,
+  verifyAttestation,
+} from "../src/brains/cli.js";
+import { ContainmentError } from "../src/errors.js";
 
 const CONTAINMENT = { model: "sonnet", system: "s", schema: { type: "object" }, tools: "Read" };
 
@@ -123,8 +130,17 @@ test("the acting user's tool roster is an allowlist of exactly Read", () => {
 });
 
 test("deriving success criteria needs no tools at all", () => {
-  const argv = buildClaudeArgs({ ...CONTAINMENT, tools: "" });
+  const argv = buildClaudeArgs({ ...CONTAINMENT, tools: "", stream: false });
   assert.equal(flagValue(argv, "--tools"), "", "a goal-only turn must run with zero tools");
+  assert.equal(flagValue(argv, "--output-format"), "json");
+  assert.ok(!argv.includes("--input-format"));
+});
+
+test("launch argv contains stream-json and verbose for persistent decide sessions", () => {
+  const argv = buildClaudeArgs(CONTAINMENT);
+  assert.equal(flagValue(argv, "--input-format"), "stream-json");
+  assert.equal(flagValue(argv, "--output-format"), "stream-json");
+  assert.ok(argv.includes("--verbose"));
 });
 
 test("the subprocess is confined to its working directory and stripped of ambient config", () => {
@@ -187,3 +203,52 @@ test("src/brains/cli.ts never reads process.cwd() or leaks host repo paths", () 
     "src/brains/cli.ts must not reference host source locations",
   );
 });
+
+test("verifyAttestation confirms tools, cwd and empty mcp_servers", () => {
+  const validEvent = {
+    type: "system",
+    subtype: "init",
+    cwd: "/tmp/userzero-test-123",
+    tools: ["Read", "StructuredOutput"],
+    mcp_servers: [],
+    claude_code_version: "2.1.251",
+  };
+
+  // Valid passes without error
+  assert.doesNotThrow(() => verifyAttestation(validEvent, "/tmp/userzero-test-123"));
+
+  // Wrong tools roster fails closed
+  assert.throws(
+    () => verifyAttestation({ ...validEvent, tools: ["Read", "Bash"] }, "/tmp/userzero-test-123"),
+    ContainmentError,
+  );
+
+  // Extra or missing tools fails closed
+  assert.throws(
+    () => verifyAttestation({ ...validEvent, tools: ["Read"] }, "/tmp/userzero-test-123"),
+    ContainmentError,
+  );
+
+  // Non-empty MCP servers fails closed
+  assert.throws(
+    () =>
+      verifyAttestation(
+        { ...validEvent, mcp_servers: [{ name: "host-mcp" }] },
+        "/tmp/userzero-test-123",
+      ),
+    ContainmentError,
+  );
+
+  // Wrong working directory fails closed
+  assert.throws(
+    () => verifyAttestation(validEvent, "/tmp/different-temp-dir"),
+    ContainmentError,
+  );
+
+  // Wrong event type / missing init fails closed
+  assert.throws(
+    () => verifyAttestation({ type: "assistant" }, "/tmp/userzero-test-123"),
+    ContainmentError,
+  );
+});
+

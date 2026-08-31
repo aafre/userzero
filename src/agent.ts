@@ -113,6 +113,7 @@ export class UserAgent {
       prompt: renderPrompt(goal, criteria, observation, history),
       screenshot: observation.screenshot,
       schema,
+      step: history.length + 1,
     });
 
     if (!raw) {

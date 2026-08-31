@@ -14,7 +14,8 @@ import { Perception } from "./perception.js";
 import { execute, describeVisibleChange } from "./actions.js";
 import { Recorder } from "./recorder.js";
 import { UserAgent, AgentUnavailableError } from "./agent.js";
-import { createBrain } from "./brain.js";
+import { createBrain, type Brain } from "./brain.js";
+import { ContainmentError } from "./errors.js";
 import { classify, type Termination } from "./result.js";
 import { correlate, renderReport } from "./report.js";
 import { createRunDir, writeScreenshot, appendTrace, writeResult } from "./artifacts.js";
@@ -32,6 +33,7 @@ export async function run(config: Config): Promise<RunResult> {
   let termination: Termination = { kind: "harness_failure", detail: "the run did not start" };
   let session: Awaited<ReturnType<typeof launch>> | undefined;
   let recorder: Recorder | undefined;
+  let brain: Brain | undefined;
 
   try {
     session = await launch(config);
@@ -43,9 +45,12 @@ export async function run(config: Config): Promise<RunResult> {
     recorder.start();
 
     const perception = new Perception(page);
+    brain = createBrain(config.brain, config.model, {
+      onTrace: (evt) => appendTrace(dir, evt),
+    });
     const agent = new UserAgent({
       model: config.model,
-      brain: createBrain(config.brain, config.model),
+      brain,
     });
     const criteria = await agent.deriveSuccessCriteria(config.goal);
 
@@ -127,11 +132,14 @@ export async function run(config: Config): Promise<RunResult> {
     termination = {
       kind: "harness_failure",
       detail:
-        err instanceof AgentUnavailableError ? err.message : cleanFailure(err),
+        err instanceof AgentUnavailableError || err instanceof ContainmentError
+          ? err.message
+          : cleanFailure(err),
     };
   } finally {
     recorder?.stop();
     await session?.close().catch(() => {});
+    await brain?.close?.().catch(() => {});
   }
 
   // ---- Verdict is frozen here. Only now may privileged evidence be read. ----

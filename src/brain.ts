@@ -25,7 +25,15 @@ export interface BrainInput {
   screenshot: Buffer;
   /** JSON Schema the reply must satisfy. */
   schema: Record<string, unknown>;
+  /** 1-based step counter for tracing. */
+  step?: number;
 }
+
+export interface BrainOptions {
+  /** Callback for backend lifecycle events to be written into trace.jsonl. */
+  onTrace?: (event: Record<string, unknown>) => void;
+}
+
 
 /**
  * Only backends whose perception boundary has been demonstrated appear here.
@@ -85,15 +93,20 @@ export function isOnPath(cmd: string): boolean {
   return resolveExecutable(cmd) !== undefined;
 }
 
-export function createBrain(kind: BrainKind | "auto", model: string): Brain {
+export function createBrain(
+  kind: BrainKind | "auto",
+  model: string,
+  options?: BrainOptions,
+): Brain {
   if (kind === "sdk") return new SdkBrain(model);
-  if (kind === "claude") return new CliBrain(model);
+  if (kind === "claude") return new CliBrain(model, options);
 
   if (process.env.ANTHROPIC_API_KEY?.trim()) return new SdkBrain(model);
-  if (isOnPath("claude")) return new CliBrain(model);
+  if (isOnPath("claude")) return new CliBrain(model, options);
 
   throw new Error(
     "No usable model backend found.\n" +
       "Either set ANTHROPIC_API_KEY, or install Claude Code (`claude` on PATH) and run with --brain claude.",
   );
 }
+

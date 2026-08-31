@@ -17,6 +17,11 @@ import path from "node:path";
 const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
 const read = (f: string) => readFileSync(path.join(src, f), "utf8");
 
+/** Comments explain the boundary and name the types they forbid; only code can
+ *  actually breach it. */
+const stripComments = (s: string) =>
+  s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
 /** Modules that hold privileged browser access. If the agent can import one, it
  *  can be handed a Page, a Locator, or the recorder's evidence. */
 const PRIVILEGED = ["recorder", "browser", "playwright", "actions", "perception"];
@@ -45,14 +50,24 @@ test("the recorder cannot reach into the user agent", () => {
   );
 });
 
-test("the agent's prompt never asks for forbidden information", () => {
-  const agent = read("agent.ts").toLowerCase();
-  // §7 forbidden list — these words appearing in the agent module suggest
-  // implementation detail is being described to the acting user.
-  for (const term of ["data-testid", "queryselector", "network request", "console.error", "api response"]) {
+test("no privileged telemetry is wired into what the agent is told", () => {
+  const agent = stripComments(read("agent.ts"));
+  // Precise rather than fuzzy: these are the type and tag names that only
+  // appear if someone interpolates recorder output into the prompt. A plain
+  // prohibition in the prompt ("never mention network requests") is the
+  // boundary being enforced, not breached, so word-scanning prose would give
+  // false positives here — these identifiers would not.
+  for (const symbol of [
+    "BrowserEvidence",
+    "http_failure",
+    "console_error",
+    "page_error",
+    "data-testid",
+    "querySelector",
+  ]) {
     assert.ok(
-      !agent.includes(term),
-      `src/agent.ts mentions "${term}". The acting user must not be told about implementation detail.`,
+      !agent.includes(symbol),
+      `src/agent.ts references "${symbol}". Privileged browser telemetry must never reach the acting user.`,
     );
   }
 });

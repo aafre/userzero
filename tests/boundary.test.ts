@@ -88,45 +88,89 @@ test("Observation carries no privileged fields", () => {
 
 // ---------------------------------------------------------------------------
 // CLI containment boundary (spec §7, impl-plan §6)
+//
+// Containment is an ALLOWLIST. These assert the shape of the allowlist rather
+// than the membership of a blacklist, so a tool added to a future Claude Code
+// release cannot quietly widen what the acting user can reach.
 // ---------------------------------------------------------------------------
 
 import { readdirSync } from "node:fs";
-import { buildClaudeArgs, prepareTempDir } from "../src/brains/cli.js";
+import { buildClaudeArgs, prepareTempDir, meetsMinimum, MIN_CLAUDE_VERSION } from "../src/brains/cli.js";
 
-test("the claude CLI argv enforces full containment and tool stripping", () => {
-  const argv = buildClaudeArgs("test prompt", "sonnet", "test system");
-  assert.ok(argv.includes("--restricted"), "claude argv must include --restricted");
-  assert.ok(argv.includes("--strict-mcp-config"), "claude argv must include --strict-mcp-config");
+const CONTAINMENT = { model: "sonnet", system: "s", schema: { type: "object" }, tools: "Read" };
 
-  const disallowedIdx = argv.indexOf("--disallowedTools");
-  assert.ok(disallowedIdx !== -1, "claude argv must specify --disallowedTools");
-  const disallowedVal = argv[disallowedIdx + 1] ?? "";
-  for (const tool of ["Bash", "Grep", "Glob", "Write", "Task", "WebFetch"]) {
-    assert.ok(
-      disallowedVal.includes(tool),
-      `--disallowedTools must strip "${tool}", got: ${disallowedVal}`,
-    );
-  }
-});
+/** The value that follows a flag in an argv vector. */
+function flagValue(argv: string[], flag: string): string | undefined {
+  const i = argv.indexOf(flag);
+  return i === -1 ? undefined : argv[i + 1];
+}
 
-test("the claude CLI argv never relies on --allowedTools for containment", () => {
-  const argv = buildClaudeArgs("test prompt", "sonnet", "test system");
+test("the acting user's tool roster is an allowlist of exactly Read", () => {
+  const argv = buildClaudeArgs(CONTAINMENT);
+  assert.equal(
+    flagValue(argv, "--tools"),
+    "Read",
+    "--tools must name the entire roster; anything else lets a new built-in tool through",
+  );
+  assert.ok(
+    !argv.includes("--disallowedTools"),
+    "containment must not depend on a blacklist — a blacklist cannot know about tools added later",
+  );
   assert.ok(
     !argv.includes("--allowedTools"),
-    "claude argv must not use --allowedTools (finding §2: allowedTools does not restrict the roster)",
+    "--allowedTools controls prompting, not availability (impl-plan §2)",
   );
 });
 
+test("deriving success criteria needs no tools at all", () => {
+  const argv = buildClaudeArgs({ ...CONTAINMENT, tools: "" });
+  assert.equal(flagValue(argv, "--tools"), "", "a goal-only turn must run with zero tools");
+});
+
+test("the subprocess is confined to its working directory and stripped of ambient config", () => {
+  const argv = buildClaudeArgs(CONTAINMENT);
+  for (const flag of ["--restricted", "--strict-mcp-config", "--no-chrome", "--no-session-persistence"]) {
+    assert.ok(argv.includes(flag), `claude argv must include ${flag}`);
+  }
+});
+
+test("the acting user is given UserZero's identity, not Claude Code's", () => {
+  const argv = buildClaudeArgs(CONTAINMENT);
+  assert.ok(
+    argv.includes("--system-prompt"),
+    "--system-prompt replaces the coding-agent identity; --append-system-prompt would keep it",
+  );
+  assert.ok(!argv.includes("--append-system-prompt"), "must not append to the coding-agent prompt");
+});
+
+test("no page-derived text ever reaches argv", () => {
+  // The prompt is the only input built from the application under test, and it
+  // goes to stdin. Every argv entry is fixed by the module or by config.
+  const pageText = "Welcome\" & echo PWNED";
+  const argv = buildClaudeArgs(CONTAINMENT);
+  assert.ok(
+    !argv.some((a) => a.includes(pageText)),
+    "observation text must not be passed as an argument",
+  );
+  const cliCode = stripComments(read("brains/cli.ts"));
+  assert.ok(
+    !/shell:\s*true/.test(cliCode),
+    "src/brains/cli.ts must never spawn through a shell — argv would be concatenated into a command string",
+  );
+});
+
+test("the version gate fails closed below the release that confines the file tools", () => {
+  assert.equal(meetsMinimum([2, 1, 247]), false, "2.1.247 lacks confined file tools");
+  assert.equal(meetsMinimum(MIN_CLAUDE_VERSION), true);
+  assert.equal(meetsMinimum([2, 1, 251]), true);
+  assert.equal(meetsMinimum([1, 9, 999]), false);
+  assert.equal(meetsMinimum([3, 0, 0]), true);
+});
+
 test("the temp dir handed to the subprocess contains exactly one entry: screen.png", async () => {
-  const dummyBuffer = Buffer.from("fake-png-bytes");
-  const { dir, cleanup } = await prepareTempDir(dummyBuffer);
+  const { dir, cleanup } = await prepareTempDir(Buffer.from("fake-png-bytes"));
   try {
-    const entries = readdirSync(dir);
-    assert.deepEqual(
-      entries,
-      ["screen.png"],
-      `temp dir must contain only screen.png, found: ${JSON.stringify(entries)}`,
-    );
+    assert.deepEqual(readdirSync(dir), ["screen.png"]);
   } finally {
     await cleanup();
   }
@@ -136,12 +180,10 @@ test("src/brains/cli.ts never reads process.cwd() or leaks host repo paths", () 
   const cliCode = stripComments(read("brains/cli.ts"));
   assert.ok(
     !cliCode.includes("process.cwd()"),
-    "src/brains/cli.ts must never call process.cwd() — the subprocess must run in an isolated temp directory",
+    "src/brains/cli.ts must never call process.cwd() — the subprocess runs in an isolated temp directory",
   );
   assert.ok(
     !cliCode.includes("__dirname") && !cliCode.includes("import.meta.url"),
     "src/brains/cli.ts must not reference host source locations",
   );
 });
-
-

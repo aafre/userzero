@@ -2,10 +2,36 @@
   "name": "userzero",
   "version": "0.1.0",
   "description": "Your first user is AI. Independently verifies web app changes from the perspective of a constrained AI user.",
+  "license": "MIT",
+  "author": "Amit Afre",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aafre/userzero.git"
+  },
+  "homepage": "https://github.com/aafre/userzero#readme",
+  "bugs": {
+    "url": "https://github.com/aafre/userzero/issues"
+  },
+  "keywords": [
+    "ai",
+    "testing",
+    "e2e",
+    "playwright",
+    "browser-automation",
+    "claude",
+    "agent",
+    "qa",
+    "usability"
+  ],
   "type": "module",
   "bin": {
     "userzero": "./dist/cli.js"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "dev": "tsx src/cli.ts",
     "build": "tsc -p tsconfig.build.json",

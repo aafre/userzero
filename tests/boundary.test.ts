@@ -85,3 +85,63 @@ test("Observation carries no privileged fields", () => {
     );
   }
 });
+
+// ---------------------------------------------------------------------------
+// CLI containment boundary (spec §7, impl-plan §6)
+// ---------------------------------------------------------------------------
+
+import { readdirSync } from "node:fs";
+import { buildClaudeArgs, prepareTempDir } from "../src/brains/cli.js";
+
+test("the claude CLI argv enforces full containment and tool stripping", () => {
+  const argv = buildClaudeArgs("test prompt", "sonnet", "test system");
+  assert.ok(argv.includes("--restricted"), "claude argv must include --restricted");
+  assert.ok(argv.includes("--strict-mcp-config"), "claude argv must include --strict-mcp-config");
+
+  const disallowedIdx = argv.indexOf("--disallowedTools");
+  assert.ok(disallowedIdx !== -1, "claude argv must specify --disallowedTools");
+  const disallowedVal = argv[disallowedIdx + 1] ?? "";
+  for (const tool of ["Bash", "Grep", "Glob", "Write", "Task", "WebFetch"]) {
+    assert.ok(
+      disallowedVal.includes(tool),
+      `--disallowedTools must strip "${tool}", got: ${disallowedVal}`,
+    );
+  }
+});
+
+test("the claude CLI argv never relies on --allowedTools for containment", () => {
+  const argv = buildClaudeArgs("test prompt", "sonnet", "test system");
+  assert.ok(
+    !argv.includes("--allowedTools"),
+    "claude argv must not use --allowedTools (finding §2: allowedTools does not restrict the roster)",
+  );
+});
+
+test("the temp dir handed to the subprocess contains exactly one entry: screen.png", async () => {
+  const dummyBuffer = Buffer.from("fake-png-bytes");
+  const { dir, cleanup } = await prepareTempDir(dummyBuffer);
+  try {
+    const entries = readdirSync(dir);
+    assert.deepEqual(
+      entries,
+      ["screen.png"],
+      `temp dir must contain only screen.png, found: ${JSON.stringify(entries)}`,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("src/brains/cli.ts never reads process.cwd() or leaks host repo paths", () => {
+  const cliCode = stripComments(read("brains/cli.ts"));
+  assert.ok(
+    !cliCode.includes("process.cwd()"),
+    "src/brains/cli.ts must never call process.cwd() — the subprocess must run in an isolated temp directory",
+  );
+  assert.ok(
+    !cliCode.includes("__dirname") && !cliCode.includes("import.meta.url"),
+    "src/brains/cli.ts must not reference host source locations",
+  );
+});
+
+

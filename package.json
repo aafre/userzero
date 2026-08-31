@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "description": "Your first user is AI. Independently verifies web app changes from the perspective of a constrained AI user.",
   "type": "module",
-  "bin": { "userzero": "./dist/cli.js" },
+  "bin": {
+    "userzero": "./dist/cli.js"
+  },
   "scripts": {
     "dev": "tsx src/cli.ts",
     "build": "tsc",
@@ -11,15 +13,17 @@
     "test": "node --test --import tsx tests/**/*.test.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.71.0",
+    "@anthropic-ai/sdk": "^0.122.0",
     "playwright": "^1.50.0",
     "yaml": "^2.7.0",
-    "zod": "^3.24.0"
+    "zod": "^4.5.4"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0"
   },
-  "engines": { "node": ">=20.11" }
+  "engines": {
+    "node": ">=20.11"
+  }
 }

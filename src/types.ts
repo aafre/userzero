@@ -135,6 +135,8 @@ export interface RunResult {
 // Config (§6)
 // ---------------------------------------------------------------------------
 
+import type { BrainKind } from "./brain.js";
+
 export interface Config {
   url: string;
   goal: string;
@@ -146,5 +148,7 @@ export interface Config {
   };
   auth?: { storageState: string };
   model: string;
+  brain: BrainKind | "auto";
   outDir: string;
 }
+

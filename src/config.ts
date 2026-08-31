@@ -3,8 +3,20 @@ import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import type { Config } from "./types.js";
+import type { BrainKind } from "./brain.js";
 
 const DEFAULT_CONFIG_PATH = ".userzero/config.yaml";
+
+const VALID_BRAINS: ReadonlySet<string> = new Set([
+  "auto",
+  "sdk",
+  "claude",
+  "codex",
+  "gemini",
+  "opencode",
+  "pi",
+  "ollama",
+]);
 
 // ponytail: config.yaml shape is loose/untyped — this is a local CLI tool, not a
 // service boundary; zod schema validation would be one implementation for one caller.
@@ -14,6 +26,7 @@ interface RawFileConfig {
   limits?: { max_actions?: number; timeout_seconds?: number; same_action_retries?: number };
   auth?: { storage_state?: string };
   model?: string;
+  brain?: BrainKind | "auto";
   out_dir?: string;
 }
 
@@ -28,6 +41,7 @@ export async function loadConfig(argv: string[]): Promise<Config> {
       "max-actions": { type: "string" },
       timeout: { type: "string" },
       config: { type: "string" },
+      brain: { type: "string" },
     },
   });
 
@@ -57,6 +71,15 @@ export async function loadConfig(argv: string[]): Promise<Config> {
     throw new Error(`--url must be http or https: ${url}`);
   }
 
+  const rawBrain = values.brain ?? file.brain ?? "auto";
+  if (!VALID_BRAINS.has(rawBrain)) {
+    throw new Error(
+      `Invalid --brain "${rawBrain}". Supported backends: ${[...VALID_BRAINS].join(", ")}`,
+    );
+  }
+  const brain = rawBrain as BrainKind | "auto";
+  process.env.USERZERO_BRAIN = brain;
+
   const config: Config = {
     url,
     goal,
@@ -66,7 +89,8 @@ export async function loadConfig(argv: string[]): Promise<Config> {
       timeoutSeconds: numArg(values.timeout) ?? file.limits?.timeout_seconds ?? 120,
       sameActionRetries: file.limits?.same_action_retries ?? 2,
     },
-    model: file.model ?? "claude-opus-5",
+    model: file.model ?? (brain === "claude" ? "sonnet" : "claude-opus-5"),
+    brain,
     outDir: file.out_dir ?? ".userzero/runs",
   };
 

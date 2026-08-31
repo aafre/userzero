@@ -7,10 +7,10 @@
  * If you are tempted to pass something else in here, that is the bug.
  */
 
-import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { Observation, UserAction, StepRecord } from "./types.js";
+import type { Brain } from "./brain.js";
+import { createBrain } from "./brain.js";
 
 /** Flat decision schema. Kept flat rather than a discriminated union because
  *  structured outputs validate a single object shape most reliably; we narrow
@@ -77,15 +77,15 @@ Rules that matter:
 
 export interface AgentOptions {
   model: string;
-  client?: Anthropic;
+  brain?: Brain;
 }
 
 export class UserAgent {
-  private client: Anthropic;
+  private brain: Brain;
   private model: string;
 
   constructor(opts: AgentOptions) {
-    this.client = opts.client ?? new Anthropic();
+    this.brain = opts.brain ?? createBrain("auto", opts.model);
     this.model = opts.model;
   }
 
@@ -95,17 +95,7 @@ export class UserAgent {
    * as product requirements.
    */
   async deriveSuccessCriteria(goal: string): Promise<string[]> {
-    const res = await this.client.messages.parse({
-      model: this.model,
-      max_tokens: 1024,
-      system:
-        "Given a user's goal in a web application, list the things that would be VISIBLE on screen if the goal had been accomplished. Two or three items. Each must be something a person could see. Never mention databases, APIs, network requests or internal state.",
-      messages: [{ role: "user", content: `Goal: ${goal}` }],
-      output_config: {
-        format: zodOutputFormat(z.object({ observable_success: z.array(z.string()) })),
-      },
-    });
-    return res.parsed_output?.observable_success ?? [];
+    return this.brain.criteria(goal);
   }
 
   /** Choose the next action. The only inputs are the goal, what is on screen, and
@@ -116,38 +106,29 @@ export class UserAgent {
     observation: Observation,
     history: StepRecord[],
   ): Promise<UserAction> {
-    const res = await this.client.messages.parse({
-      model: this.model,
-      max_tokens: 4096,
+    const schema = z.toJSONSchema(DecisionSchema) as Record<string, unknown>;
+    const raw = await this.brain.decide({
       system: SYSTEM,
-      thinking: { type: "adaptive" },
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: "image/png",
-                data: observation.screenshot.toString("base64"),
-              },
-            },
-            { type: "text", text: renderPrompt(goal, criteria, observation, history) },
-          ],
-        },
-      ],
-      output_config: { format: zodOutputFormat(DecisionSchema) },
+      prompt: renderPrompt(goal, criteria, observation, history),
+      screenshot: observation.screenshot,
+      schema,
     });
 
-    if (res.stop_reason === "refusal") {
-      throw new AgentUnavailableError("the model declined to continue");
+    if (!raw) {
+      throw new AgentUnavailableError("the model returned no usable decision");
     }
-    const d = res.parsed_output;
-    if (!d) throw new AgentUnavailableError("the model returned no usable decision");
-    return narrow(d);
+
+    const parsed = DecisionSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new AgentUnavailableError(
+        `the model returned an invalid decision structure: ${parsed.error.message}`,
+      );
+    }
+
+    return narrow(parsed.data);
   }
 }
+
 
 /** Raised when UserZero itself cannot get a decision — never the application's fault.
  *  The runner maps this to INCONCLUSIVE (§10, §21.4). */

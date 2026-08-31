@@ -31,7 +31,7 @@ async function main(argv: string[]): Promise<number> {
         "  --url      the running application, e.g. http://localhost:3000\n" +
         "  --goal     the user outcome to attempt (or pass it positionally)\n" +
         "  --headless run without a visible browser window\n" +
-        "  --max-actions, --timeout, --config\n",
+        "  --max-actions, --timeout, --config, --brain\n",
     );
     return command === undefined || command === "--help" || command === "-h" ? 0 : 64;
   }

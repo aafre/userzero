@@ -3,20 +3,11 @@ import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import type { Config } from "./types.js";
-import type { BrainKind } from "./brain.js";
+import { BRAIN_KINDS, type BrainKind } from "./brain.js";
 
 const DEFAULT_CONFIG_PATH = ".userzero/config.yaml";
 
-const VALID_BRAINS: ReadonlySet<string> = new Set([
-  "auto",
-  "sdk",
-  "claude",
-  "codex",
-  "gemini",
-  "opencode",
-  "pi",
-  "ollama",
-]);
+const VALID_BRAINS: ReadonlySet<string> = new Set<string>(["auto", ...BRAIN_KINDS]);
 
 // ponytail: config.yaml shape is loose/untyped — this is a local CLI tool, not a
 // service boundary; zod schema validation would be one implementation for one caller.
@@ -78,7 +69,6 @@ export async function loadConfig(argv: string[]): Promise<Config> {
     );
   }
   const brain = rawBrain as BrainKind | "auto";
-  process.env.USERZERO_BRAIN = brain;
 
   const config: Config = {
     url,

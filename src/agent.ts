@@ -10,7 +10,7 @@
 import { z } from "zod";
 import type { Observation, UserAction, StepRecord } from "./types.js";
 import type { Brain } from "./brain.js";
-import { createBrain } from "./brain.js";
+import { AgentUnavailableError } from "./errors.js";
 
 /** Flat decision schema. Kept flat rather than a discriminated union because
  *  structured outputs validate a single object shape most reliably; we narrow
@@ -77,7 +77,8 @@ Rules that matter:
 
 export interface AgentOptions {
   model: string;
-  brain?: Brain;
+  /** Injected, never constructed here: the agent must not choose its own model backend. */
+  brain: Brain;
 }
 
 export class UserAgent {
@@ -85,7 +86,7 @@ export class UserAgent {
   private model: string;
 
   constructor(opts: AgentOptions) {
-    this.brain = opts.brain ?? createBrain("auto", opts.model);
+    this.brain = opts.brain;
     this.model = opts.model;
   }
 
@@ -129,10 +130,9 @@ export class UserAgent {
   }
 }
 
-
-/** Raised when UserZero itself cannot get a decision — never the application's fault.
- *  The runner maps this to INCONCLUSIVE (§10, §21.4). */
-export class AgentUnavailableError extends Error {}
+/** Re-exported so existing importers keep working; it lives in errors.ts to keep
+ *  agent.ts and the backends from importing each other in a cycle. */
+export { AgentUnavailableError };
 
 function renderPrompt(
   goal: string,

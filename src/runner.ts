@@ -14,6 +14,7 @@ import { Perception } from "./perception.js";
 import { execute, describeVisibleChange } from "./actions.js";
 import { Recorder } from "./recorder.js";
 import { UserAgent, AgentUnavailableError } from "./agent.js";
+import { createBrain } from "./brain.js";
 import { classify, type Termination } from "./result.js";
 import { correlate, renderReport } from "./report.js";
 import { createRunDir, writeScreenshot, appendTrace, writeResult } from "./artifacts.js";
@@ -42,7 +43,10 @@ export async function run(config: Config): Promise<RunResult> {
     recorder.start();
 
     const perception = new Perception(page);
-    const agent = new UserAgent({ model: config.model });
+    const agent = new UserAgent({
+      model: config.model,
+      brain: createBrain(config.brain, config.model),
+    });
     const criteria = await agent.deriveSuccessCriteria(config.goal);
 
     let previousAction: UserAction | undefined;

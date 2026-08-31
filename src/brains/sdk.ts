@@ -7,7 +7,8 @@ import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
 import type { Brain, BrainInput } from "../brain.js";
-import { AgentUnavailableError } from "../agent.js";
+import { CRITERIA_SYSTEM } from "../brain.js";
+import { AgentUnavailableError } from "../errors.js";
 
 export class SdkBrain implements Brain {
   private client: Anthropic;
@@ -22,8 +23,7 @@ export class SdkBrain implements Brain {
     const res = await this.client.messages.parse({
       model: this.model,
       max_tokens: 1024,
-      system:
-        "Given a user's goal in a web application, list the things that would be VISIBLE on screen if the goal had been accomplished. Two or three items. Each must be something a person could see. Never mention databases, APIs, network requests or internal state.",
+      system: CRITERIA_SYSTEM,
       messages: [{ role: "user", content: `Goal: ${goal}` }],
       output_config: {
         format: zodOutputFormat(z.object({ observable_success: z.array(z.string()) })),

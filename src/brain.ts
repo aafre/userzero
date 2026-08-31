@@ -1,7 +1,8 @@
 /**
  * Pluggable model backends (spec §7, §8).
  *
- * Everything the agent needs from a model. Deliberately tiny: two calls.
+ * Two backends, both proven to hold the perception boundary. A third is added
+ * only once its containment is demonstrated, not because the type allows it.
  */
 
 import { existsSync } from "node:fs";
@@ -14,6 +15,8 @@ export interface Brain {
   decide(input: BrainInput): Promise<unknown>; // raw JSON, agent.ts narrows it
   /** Derive observable success criteria from the goal. */
   criteria(goal: string): Promise<string[]>;
+  /** Release any long-lived resources. Safe to call more than once. */
+  close?(): Promise<void>;
 }
 
 export interface BrainInput {
@@ -24,56 +27,73 @@ export interface BrainInput {
   schema: Record<string, unknown>;
 }
 
-export type BrainKind = "sdk" | "claude" | "codex" | "gemini" | "opencode" | "pi" | "ollama";
+/**
+ * Only backends whose perception boundary has been demonstrated appear here.
+ * Adding "codex" | "gemini" | ... before proving containment would make a
+ * security capability into an aspirational type.
+ */
+export type BrainKind = "sdk" | "claude";
+
+export const BRAIN_KINDS: readonly BrainKind[] = ["sdk", "claude"];
+
+/** The wording is shared so the two backends cannot drift apart. */
+export const CRITERIA_SYSTEM =
+  "Given a user's goal in a web application, list the things that would be VISIBLE on screen if the goal had been accomplished. Two or three items. Each must be something a person could see. Never mention databases, APIs, network requests or internal state.";
 
 /**
- * Check if an executable exists on the system PATH without executing it.
+ * Locate a real executable on PATH, without running it.
+ *
+ * Returns a native binary only. On Windows npm installs a `claude.cmd` shim,
+ * and spawning a `.cmd` requires `shell: true`, which concatenates argv into a
+ * command string — the injection vector this backend must not have. The shim
+ * wraps a real `claude.exe` inside the package, so we find that instead and
+ * spawn it directly with no shell.
  */
-export function isOnPath(cmd: string): boolean {
-  const pathEnv = process.env.PATH ?? "";
-  const sep = process.platform === "win32" ? ";" : ":";
-  const exts =
-    process.platform === "win32"
-      ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";").map((e) => e.toLowerCase())
-      : [""];
-  const dirs = pathEnv.split(sep).filter(Boolean);
-  for (const dir of dirs) {
-    for (const ext of ["", ...exts]) {
-      const full = path.join(dir, cmd + ext);
-      try {
-        if (existsSync(full)) return true;
-      } catch {}
+export function resolveExecutable(cmd: string): string | undefined {
+  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+
+  if (process.platform !== "win32") {
+    for (const dir of dirs) {
+      const full = path.join(dir, cmd);
+      if (existsSync(full)) return full;
     }
+    return undefined;
   }
-  return false;
+
+  for (const dir of dirs) {
+    const exe = path.join(dir, `${cmd}.exe`);
+    if (existsSync(exe)) return exe;
+  }
+  // npm shim: <dir>/cmd.cmd wraps <dir>/node_modules/@anthropic-ai/claude-code/bin/cmd.exe
+  for (const dir of dirs) {
+    if (!existsSync(path.join(dir, `${cmd}.cmd`))) continue;
+    const packaged = path.join(
+      dir,
+      "node_modules",
+      "@anthropic-ai",
+      "claude-code",
+      "bin",
+      `${cmd}.exe`,
+    );
+    if (existsSync(packaged)) return packaged;
+  }
+  return undefined;
 }
 
-export function createBrain(kind: BrainKind | "auto" = "auto", model: string): Brain {
-  const resolvedKind =
-    kind === "auto" && process.env.USERZERO_BRAIN && process.env.USERZERO_BRAIN !== "auto"
-      ? (process.env.USERZERO_BRAIN as BrainKind)
-      : kind;
+/** Kept for the boundary tests and `auto` resolution: presence, not capability. */
+export function isOnPath(cmd: string): boolean {
+  return resolveExecutable(cmd) !== undefined;
+}
 
-  if (resolvedKind === "auto") {
-    if (process.env.ANTHROPIC_API_KEY && process.env.ANTHROPIC_API_KEY.trim() !== "") {
-      return new SdkBrain(model);
-    }
-    if (isOnPath("claude")) {
-      return new CliBrain("claude", model);
-    }
-    throw new Error(
-      "No usable model backend found.\n" +
-        "Either set ANTHROPIC_API_KEY in your environment, or ensure Claude CLI is installed (`claude` on PATH).",
-    );
-  }
+export function createBrain(kind: BrainKind | "auto", model: string): Brain {
+  if (kind === "sdk") return new SdkBrain(model);
+  if (kind === "claude") return new CliBrain(model);
 
-  if (resolvedKind === "sdk") {
-    return new SdkBrain(model);
-  }
+  if (process.env.ANTHROPIC_API_KEY?.trim()) return new SdkBrain(model);
+  if (isOnPath("claude")) return new CliBrain(model);
 
-  if (resolvedKind === "claude") {
-    return new CliBrain("claude", model);
-  }
-
-  throw new Error(`Brain backend "${resolvedKind}" is not yet supported. Supported backends: sdk, claude.`);
+  throw new Error(
+    "No usable model backend found.\n" +
+      "Either set ANTHROPIC_API_KEY, or install Claude Code (`claude` on PATH) and run with --brain claude.",
+  );
 }

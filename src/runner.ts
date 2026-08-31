@@ -123,9 +123,7 @@ export async function run(config: Config): Promise<RunResult> {
     termination = {
       kind: "harness_failure",
       detail:
-        err instanceof AgentUnavailableError
-          ? err.message
-          : `${(err as Error).message ?? String(err)}`,
+        err instanceof AgentUnavailableError ? err.message : cleanFailure(err),
     };
   } finally {
     recorder?.stop();
@@ -163,6 +161,20 @@ export async function run(config: Config): Promise<RunResult> {
 export function report(result: RunResult): string {
   correlate(result.steps, result.evidence);
   return renderReport(result);
+}
+
+/** Playwright errors carry a multi-line call log and ANSI colour codes. The
+ *  report is read by a person, so keep the first line and drop the terminal
+ *  formatting. */
+function cleanFailure(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return (
+    raw
+      .split("\n")[0]
+      // eslint-disable-next-line no-control-regex
+      ?.replace(/\[[0-9;]*m/g, "")
+      .trim() ?? "unknown error"
+  );
 }
 
 /** True when the last `limit + 1` interactive steps are the same action with no
